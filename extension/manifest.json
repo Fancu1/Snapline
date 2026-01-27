@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Snapshoot",
+  "version": "0.1.0",
+  "description": "Full page capture and export scaffold.",
+  "action": {
+    "default_popup": "popup/popup.html"
+  },
+  "options_page": "options/options.html",
+  "background": {
+    "service_worker": "background/service_worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "downloads",
+    "offscreen",
+    "clipboardWrite"
+  ]
+}

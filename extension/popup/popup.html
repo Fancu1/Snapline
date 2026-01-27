@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Snapshoot</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1 class="title">Snapshoot</h1>
+      <div class="row">
+        <span class="label">Default format</span>
+        <span id="format" class="value">PNG</span>
+      </div>
+      <div class="row">
+        <span class="label">Capture size</span>
+        <span id="captureSize" class="value">-</span>
+      </div>
+      <div class="progress-wrap">
+        <label class="label" for="progress">Capture progress</label>
+        <progress id="progress" class="progress" value="0" max="100"></progress>
+      </div>
+      <div class="actions">
+        <button id="captureBtn" class="primary" type="button">Capture</button>
+        <button id="downloadBtn" class="secondary" type="button" disabled>
+          Download
+        </button>
+        <button id="copyBtn" class="secondary" type="button" disabled>
+          Copy to Clipboard
+        </button>
+      </div>
+      <div id="previewWrap" class="preview hidden">
+        <span class="label">Clipboard preview</span>
+        <img id="previewImage" alt="Clipboard preview" />
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

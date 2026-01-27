@@ -1,0 +1,10 @@
+{
+  "include_extensions": [".md", ".json", ".yml", ".yaml", ".py", ".sh", ".txt", ".toml", ".mk"],
+  "include_filenames": ["Makefile"],
+  "exclude_dirs": [".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", "node_modules", "dist", "build"],
+  "rules": {
+    "trailing_whitespace": true,
+    "final_newline": true,
+    "json_valid": true
+  }
+}

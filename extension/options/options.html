@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Snapshoot Settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1 class="title">Snapshoot Settings</h1>
+      <form id="settingsForm" class="form">
+        <label class="field">
+          <span class="label">Format</span>
+          <select id="format" name="format">
+            <option value="png">PNG</option>
+            <option value="pdf">PDF</option>
+            <option value="jpeg">JPEG</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="label">Scroll delay (ms)</span>
+          <input
+            id="scrollDelayMs"
+            name="scrollDelayMs"
+            type="number"
+            min="0"
+            step="50"
+            inputmode="numeric"
+            required
+          />
+        </label>
+        <label class="field">
+          <span class="label">JPEG quality (0-100)</span>
+          <input
+            id="jpegQuality"
+            name="jpegQuality"
+            type="number"
+            min="0"
+            max="100"
+            step="1"
+            inputmode="numeric"
+          />
+        </label>
+        <label class="field">
+          <span class="label">Filename template</span>
+          <select id="fileNameTemplate" name="fileNameTemplate">
+            <option value="title_timestamp">Title + timestamp</option>
+            <option value="url_timestamp">URL + timestamp</option>
+          </select>
+        </label>
+        <label class="field checkbox">
+          <input id="hideFixedElements" name="hideFixedElements" type="checkbox" />
+          <span class="label">Hide fixed headers during capture</span>
+        </label>
+        <button class="primary" type="submit">Save settings</button>
+      </form>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p id="error" class="status error" role="alert" aria-live="polite"></p>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
