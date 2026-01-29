@@ -1,8 +1,4 @@
-import {
-  buildScrollPlan,
-  calculateCanvasHeight,
-  calculateOffsets
-} from "../shared/capture_math.js";
+import { buildScrollPlan } from "../shared/capture_math.js";
 import {
   buildFileName,
   buildPdfPagePlan,
@@ -399,8 +395,21 @@ async function storeCaptureInOffscreen(captureId, blob) {
       "Capture too large to export. Try PDF or a smaller page."
     );
   }
-  await ensureOffscreenDocument();
   const dataUrl = await blobToDataUrl(blob);
+  return storeCaptureDataUrlInOffscreen(captureId, dataUrl, blob.type || "image/png");
+}
+
+async function storeCaptureDataUrlInOffscreen(captureId, dataUrl, mimeType) {
+  if (!dataUrl || typeof dataUrl !== "string") {
+    throw createError("EXPORT_FAILED", "Invalid capture data.");
+  }
+  if (dataUrl.length > MAX_OFFSCREEN_MESSAGE_BYTES) {
+    throw createError(
+      "SIZE_LIMIT_EXCEEDED",
+      "Capture too large to export. Try PDF or a smaller page."
+    );
+  }
+  await ensureOffscreenDocument();
   const response = await new Promise((resolve) => {
     chrome.runtime.sendMessage(
       {
@@ -409,7 +418,7 @@ async function storeCaptureInOffscreen(captureId, blob) {
         payload: {
           captureId,
           dataUrl,
-          mimeType: blob.type || "image/png"
+          mimeType
         }
       },
       (result) => {
@@ -777,7 +786,15 @@ async function exportCapture(stitched, settings, tabInfo, jobId) {
   };
 }
 
-async function stitchImages(dataUrls, positions, totalHeight, viewportHeight, devicePixelRatio) {
+async function stitchImages(
+  dataUrls,
+  scrollYs,
+  totalHeight,
+  viewportHeight,
+  devicePixelRatio,
+  topCropsCss,
+  bottomCropsCss
+) {
   if (!globalThis.OffscreenCanvas) {
     throw createError("STITCH_FAILED", "OffscreenCanvas not available.");
   }
@@ -785,29 +802,71 @@ async function stitchImages(dataUrls, positions, totalHeight, viewportHeight, de
     throw createError("STITCH_FAILED", "No captures to stitch.");
   }
 
-  const offsets = calculateOffsets(positions, devicePixelRatio);
-  const canvasHeight = calculateCanvasHeight(
-    totalHeight,
-    viewportHeight,
-    positions,
-    devicePixelRatio
-  );
+  const totalHeightPx = Math.max(1, Math.round(totalHeight * devicePixelRatio));
+  const normalizedTopCrops = dataUrls.map((_, index) => {
+    const raw =
+      topCropsCss && Number.isFinite(topCropsCss[index]) ? topCropsCss[index] : 0;
+    return Math.max(0, Math.min(raw, Math.max(0, viewportHeight - 1)));
+  });
+  const normalizedBottomCrops = dataUrls.map((_, index) => {
+    const raw =
+      bottomCropsCss && Number.isFinite(bottomCropsCss[index])
+        ? bottomCropsCss[index]
+        : 0;
+    return Math.max(0, Math.min(raw, Math.max(0, viewportHeight - 1)));
+  });
 
   const firstBitmap = await loadBitmap(dataUrls[0]);
-  const canvas = new OffscreenCanvas(firstBitmap.width, canvasHeight);
+  const canvas = new OffscreenCanvas(firstBitmap.width, totalHeightPx);
   const context = canvas.getContext("2d");
   if (!context) {
     firstBitmap.close();
     throw createError("STITCH_FAILED", "Canvas context unavailable.");
   }
 
-  context.drawImage(firstBitmap, 0, offsets[0] || 0);
-  firstBitmap.close();
-
-  for (let i = 1; i < dataUrls.length; i += 1) {
-    const bitmap = await loadBitmap(dataUrls[i]);
-    context.drawImage(bitmap, 0, offsets[i] || 0);
-    bitmap.close();
+  for (let i = 0; i < dataUrls.length; i += 1) {
+    const bitmap = i === 0 ? firstBitmap : await loadBitmap(dataUrls[i]);
+    const scrollY = scrollYs && Number.isFinite(scrollYs[i]) ? scrollYs[i] : 0;
+    const topCropCss = normalizedTopCrops[i] || 0;
+    const bottomCropCss = normalizedBottomCrops[i] || 0;
+    const contentStartCss = scrollY + topCropCss;
+    const contentEndCss = Math.min(
+      scrollY + viewportHeight - bottomCropCss,
+      totalHeight
+    );
+    const contentHeightCss = Math.max(0, contentEndCss - contentStartCss);
+    if (contentHeightCss <= 0) {
+      if (i === 0) {
+        firstBitmap.close();
+      } else {
+        bitmap.close();
+      }
+      continue;
+    }
+    const sourceY = Math.max(0, Math.round(topCropCss * devicePixelRatio));
+    let sourceHeight = Math.round(contentHeightCss * devicePixelRatio);
+    sourceHeight = Math.min(sourceHeight, Math.max(0, bitmap.height - sourceY));
+    const destY = Math.max(0, Math.round(contentStartCss * devicePixelRatio));
+    const maxDestHeight = Math.max(0, canvas.height - destY);
+    const drawHeight = Math.min(sourceHeight, maxDestHeight);
+    if (drawHeight > 0) {
+      context.drawImage(
+        bitmap,
+        0,
+        sourceY,
+        bitmap.width,
+        drawHeight,
+        0,
+        destY,
+        bitmap.width,
+        drawHeight
+      );
+    }
+    if (i === 0) {
+      firstBitmap.close();
+    } else {
+      bitmap.close();
+    }
   }
 
   const blob = await canvas.convertToBlob({ type: "image/png" });
@@ -831,12 +890,15 @@ async function runCapture(tabId, settings, jobId) {
   const normalizedSettings = normalizeSettings(settings);
 
   let metrics = null;
-  let positions = [];
-  const usedPositions = [];
+  const positions = [];
+  const scrollYs = [];
   const captures = [];
+  const topCropsCss = [];
+  const bottomCropsCss = [];
   let totalHeight = 0;
   let viewportHeight = 0;
   let devicePixelRatio = 1;
+  let stepCountEstimate = 0;
 
   try {
     await ensureContentScript(tabId);
@@ -854,8 +916,8 @@ async function runCapture(tabId, settings, jobId) {
     viewportHeight = metrics.viewportHeight;
     devicePixelRatio = metrics.devicePixelRatio || 1;
 
-    positions = buildScrollPlan(totalHeight, viewportHeight);
-    if (!positions.length) {
+    stepCountEstimate = buildScrollPlan(totalHeight, viewportHeight).length;
+    if (!stepCountEstimate) {
       throw createError("CAPTURE_PLAN_FAILED", "Unable to compute scroll plan.");
     }
 
@@ -863,58 +925,121 @@ async function runCapture(tabId, settings, jobId) {
       {
         jobId,
         stepIndex: 0,
-        stepCount: positions.length,
+        stepCount: stepCountEstimate,
         percent: 0,
         status: "capturing"
       },
       null
     );
 
-    for (let index = 0; index < positions.length; index += 1) {
-      const position = positions[index];
+    let position = 0;
+    let index = 0;
+    let safety = 0;
+    while (true) {
       const scrollResult = await sendTabMessage(tabId, {
         type: "CAPTURE_SCROLL",
         jobId,
         position,
-        delayMs: clampDelay(normalizedSettings.scrollDelayMs)
+        delayMs: clampDelay(normalizedSettings.scrollDelayMs),
+        hideStickyDuringCapture: index > 0
       });
       if (!scrollResult.ok) {
         throw createError("VIEWPORT_CAPTURE_FAILED", "Capture interrupted by scroll.");
       }
       if (scrollResult.metrics && scrollResult.metrics.totalHeight) {
         totalHeight = Math.max(totalHeight, scrollResult.metrics.totalHeight);
-        const updatedPlan = buildScrollPlan(totalHeight, viewportHeight);
-        if (updatedPlan.length > positions.length) {
-          positions = positions.concat(updatedPlan.slice(positions.length));
-        }
+        const updatedEstimate = buildScrollPlan(totalHeight, viewportHeight).length;
+        stepCountEstimate = Math.max(stepCountEstimate, updatedEstimate);
       }
+      const stickyTopCss =
+        scrollResult.metrics && Number.isFinite(scrollResult.metrics.stickyTopHeight)
+          ? scrollResult.metrics.stickyTopHeight
+          : 0;
+      const stickyBottomCss =
+        scrollResult.metrics &&
+        Number.isFinite(scrollResult.metrics.stickyBottomHeight)
+          ? scrollResult.metrics.stickyBottomHeight
+          : 0;
+      const scrollY =
+        scrollResult.metrics && Number.isFinite(scrollResult.metrics.scrollY)
+          ? scrollResult.metrics.scrollY
+          : position;
 
       const tab = await getTab(tabId);
+      if (index > 0) {
+        await sendTabMessage(tabId, {
+          type: "CAPTURE_HIDE_STICKY",
+          jobId
+        });
+      }
       const dataUrl = await captureVisibleTabWithRetry(tab.windowId);
+      if (index > 0) {
+        await sendTabMessage(tabId, {
+          type: "CAPTURE_SHOW_STICKY",
+          jobId
+        });
+      }
       if (!dataUrl) {
         throw createError("VIEWPORT_CAPTURE_FAILED", "Viewport capture failed.");
       }
 
+      positions.push(scrollY);
+      scrollYs.push(scrollY);
       captures.push(dataUrl);
-      usedPositions.push(position);
+      const maxScroll = Math.max(0, totalHeight - viewportHeight);
+      const remaining = Math.max(0, totalHeight - scrollY);
+      const reachedBottom = scrollY >= maxScroll - 1;
+      const isLastFrame = remaining <= viewportHeight || reachedBottom;
+      let topCropCss = 0;
+      let bottomCropCss = 0;
+      const maxCrop = Math.max(0, viewportHeight - 1);
+      topCropCss = Math.min(topCropCss, maxCrop);
+      bottomCropCss = Math.min(bottomCropCss, maxCrop);
+      if (topCropCss + bottomCropCss >= viewportHeight) {
+        topCropCss = Math.max(0, viewportHeight - bottomCropCss - 1);
+      }
+      topCropsCss.push(topCropCss);
+      bottomCropsCss.push(bottomCropCss);
+      const effectiveHeight = Math.max(
+        1,
+        viewportHeight - topCropCss - bottomCropCss
+      );
 
       sendProgress(
         {
           jobId,
           stepIndex: index + 1,
-          stepCount: positions.length,
-          percent: computePercent(index, positions.length),
+          stepCount: stepCountEstimate,
+          percent: computePercent(index, stepCountEstimate),
           status: "capturing"
         },
         null
       );
+      if (isLastFrame) {
+        break;
+      }
+      const stepHeight = viewportHeight;
+      const overlap = 0;
+      let nextPosition = scrollY + Math.max(1, stepHeight - overlap);
+      if (nextPosition > maxScroll) {
+        nextPosition = maxScroll;
+      }
+      if (nextPosition <= scrollY + 1) {
+        nextPosition = maxScroll;
+      }
+      position = nextPosition;
+      index += 1;
+      safety += 1;
+      if (safety > 10000) {
+        throw createError("CAPTURE_PLAN_FAILED", "Capture aborted.");
+      }
     }
 
     sendProgress(
       {
         jobId,
         stepIndex: positions.length,
-        stepCount: positions.length,
+        stepCount: stepCountEstimate,
         percent: 96,
         status: "stitching"
       },
@@ -923,10 +1048,12 @@ async function runCapture(tabId, settings, jobId) {
 
     const stitched = await stitchImages(
       captures,
-      usedPositions,
+      scrollYs,
       totalHeight,
       viewportHeight,
-      devicePixelRatio
+      devicePixelRatio,
+      topCropsCss,
+      bottomCropsCss
     );
     ensureExportSize(stitched.width, stitched.height);
 

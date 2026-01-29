@@ -56,6 +56,48 @@
     return hidden;
   }
 
+  function measureStickyHeights() {
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!viewportWidth || !viewportHeight) {
+      return { stickyTopHeight: 0, stickyBottomHeight: 0 };
+    }
+    const minWidth = viewportWidth * 0.6;
+    const maxHeight = viewportHeight * 0.5;
+    let stickyTopHeight = 0;
+    let stickyBottomHeight = 0;
+    const elements = Array.from(document.querySelectorAll("*"));
+    for (const el of elements) {
+      if (el.tagName === "HTML" || el.tagName === "BODY") {
+        continue;
+      }
+      const style = window.getComputedStyle(el);
+      if (style.position !== "fixed" && style.position !== "sticky") {
+        continue;
+      }
+      if (style.visibility === "hidden" || style.display === "none") {
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < minWidth || rect.height <= 0) {
+        continue;
+      }
+      if (rect.top <= 1 && rect.bottom > 0) {
+        stickyTopHeight = Math.max(stickyTopHeight, rect.bottom);
+      }
+      if (rect.bottom >= viewportHeight - 1 && rect.top < viewportHeight) {
+        stickyBottomHeight = Math.max(
+          stickyBottomHeight,
+          viewportHeight - rect.top
+        );
+      }
+    }
+    return {
+      stickyTopHeight: Math.min(stickyTopHeight, maxHeight),
+      stickyBottomHeight: Math.min(stickyBottomHeight, maxHeight)
+    };
+  }
+
   function restoreHiddenElements() {
     for (const item of hiddenElements) {
       if (!item.element || !item.element.isConnected) {
@@ -65,6 +107,24 @@
       item.element.style.pointerEvents = item.pointerEvents;
     }
     hiddenElements = [];
+  }
+
+  function handleHideSticky(message, sendResponse) {
+    if (!ensureActiveJob(message.jobId)) {
+      sendResponse({ ok: false, error: "CAPTURE_IN_PROGRESS" });
+      return;
+    }
+    hiddenElements = hideFixedElements();
+    sendResponse({ ok: true });
+  }
+
+  function handleShowSticky(message, sendResponse) {
+    if (!ensureActiveJob(message.jobId)) {
+      sendResponse({ ok: false, error: "CAPTURE_IN_PROGRESS" });
+      return;
+    }
+    restoreHiddenElements();
+    sendResponse({ ok: true });
   }
 
   function ensureActiveJob(jobId) {
@@ -130,7 +190,16 @@
       sendResponse({ ok: false, error: result.error });
       return;
     }
-    sendResponse({ ok: true, metrics: { totalHeight: result.totalHeight, scrollY: result.scrollY } });
+    const sticky = measureStickyHeights();
+    sendResponse({
+      ok: true,
+      metrics: {
+        totalHeight: result.totalHeight,
+        scrollY: result.scrollY,
+        stickyTopHeight: sticky.stickyTopHeight,
+        stickyBottomHeight: sticky.stickyBottomHeight
+      }
+    });
   }
 
   function handleRestore(message, sendResponse) {
@@ -167,6 +236,14 @@
     }
     if (message.type === "CAPTURE_SCROLL") {
       handleScroll(message, sendResponse);
+      return true;
+    }
+    if (message.type === "CAPTURE_HIDE_STICKY") {
+      handleHideSticky(message, sendResponse);
+      return true;
+    }
+    if (message.type === "CAPTURE_SHOW_STICKY") {
+      handleShowSticky(message, sendResponse);
       return true;
     }
     if (message.type === "CAPTURE_RESTORE") {
