@@ -147,7 +147,13 @@
           const diff = Math.abs(current - position);
           if (diff <= 2) {
             window.setTimeout(() => {
-              resolve({ ok: true, scrollY: current, totalHeight: measurePageHeight() });
+              const finalScrollY = window.scrollY || window.pageYOffset || 0;
+              const finalHeight = measurePageHeight();
+              resolve({
+                ok: true,
+                scrollY: finalScrollY,
+                totalHeight: finalHeight
+              });
             }, delayMs);
             return;
           }

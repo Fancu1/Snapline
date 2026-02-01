@@ -935,6 +935,7 @@ async function runCapture(tabId, settings, jobId) {
     let position = 0;
     let index = 0;
     let safety = 0;
+    let bottomStableChecks = 0;
     while (true) {
       const scrollResult = await sendTabMessage(tabId, {
         type: "CAPTURE_SCROLL",
@@ -990,11 +991,19 @@ async function runCapture(tabId, settings, jobId) {
       const remaining = Math.max(0, totalHeight - scrollY);
       const reachedBottom = scrollY >= maxScroll - 1;
       const isLastFrame = remaining <= viewportHeight || reachedBottom;
+      const stickyHidden = Boolean(normalizedSettings.hideFixedElements) || index > 0;
       let topCropCss = 0;
       let bottomCropCss = 0;
+      if (!stickyHidden) {
+        topCropCss = index === 0 ? 0 : stickyTopCss;
+        bottomCropCss = isLastFrame ? 0 : stickyBottomCss;
+      }
       const maxCrop = Math.max(0, viewportHeight - 1);
       topCropCss = Math.min(topCropCss, maxCrop);
       bottomCropCss = Math.min(bottomCropCss, maxCrop);
+      if (topCropCss + bottomCropCss >= viewportHeight) {
+        topCropCss = Math.max(0, viewportHeight - bottomCropCss - 1);
+      }
       if (topCropCss + bottomCropCss >= viewportHeight) {
         topCropCss = Math.max(0, viewportHeight - bottomCropCss - 1);
       }
@@ -1016,11 +1025,35 @@ async function runCapture(tabId, settings, jobId) {
         null
       );
       if (isLastFrame) {
+        const nextMaxScroll = Math.max(0, totalHeight - viewportHeight);
+        if (scrollY < nextMaxScroll - 1 && bottomStableChecks < 2) {
+          bottomStableChecks += 1;
+          position = nextMaxScroll;
+          index += 1;
+          safety += 1;
+          continue;
+        }
+        const metricsRefresh = await sendTabMessage(tabId, {
+          type: "CAPTURE_METRICS",
+          jobId
+        });
+        if (
+          metricsRefresh.ok &&
+          metricsRefresh.metrics &&
+          Number.isFinite(metricsRefresh.metrics.totalHeight) &&
+          metricsRefresh.metrics.totalHeight > totalHeight + 1
+        ) {
+          totalHeight = metricsRefresh.metrics.totalHeight;
+          const refreshMaxScroll = Math.max(0, totalHeight - viewportHeight);
+          position = Math.min(refreshMaxScroll, scrollY + viewportHeight);
+          index += 1;
+          safety += 1;
+          continue;
+        }
         break;
       }
-      const stepHeight = viewportHeight;
-      const overlap = 0;
-      let nextPosition = scrollY + Math.max(1, stepHeight - overlap);
+      const stepHeight = effectiveHeight;
+      let nextPosition = scrollY + Math.max(1, stepHeight);
       if (nextPosition > maxScroll) {
         nextPosition = maxScroll;
       }
