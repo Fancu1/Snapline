@@ -30,5 +30,5 @@ Everything runs locally. No uploads, no cloud storage.
 
 ## License
 
-Copyright (c) 2026 Fancu1  
+Copyright (c) 2026 Fancu1
 All rights reserved.

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Snapshoot",
-  "version": "0.1.0",
-  "description": "Full page capture and export scaffold.",
+  "name": "Snapline",
+  "version": "1.0.0",
+  "description": "Full-page capture with PNG/PDF export. Local-only and privacy-first.",
   "action": {
     "default_popup": "popup/popup.html"
   },
